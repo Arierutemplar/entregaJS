@@ -2,7 +2,14 @@ import isEmail from 'validator/lib/isEmail.js';
 import * as usersRepository from '../repositories/users.repository.js';
 import { hashPassword, verifyPassword } from '../utils/hash.js';
 import { HttpError } from '../utils/httpError.js';
-import { signToken } from '../utils/jwt.js';
+
+const publicUser = user => ({
+  id: user.id,
+  first_name: user.first_name,
+  last_name: user.last_name,
+  email: user.email,
+  role: user.role
+});
 
 export const registerUser = async body => {
   const { first_name, last_name, email, password } = body || {};
@@ -39,16 +46,10 @@ export const registerUser = async body => {
     throw error;
   }
 
-  return {
-    id: user.id,
-    first_name: user.first_name,
-    last_name: user.last_name,
-    email: user.email,
-    role: user.role
-  };
+  return publicUser(user);
 };
 
-export const loginUser = async body => {
+export const authenticateUser = async body => {
   const { email, password } = body || {};
   if ([email, password].some(value => typeof value !== 'string' || !value.trim())) {
     throw new HttpError(400, 'Faltan campos obligatorios');
@@ -65,5 +66,10 @@ export const loginUser = async body => {
   if (!user || !await verifyPassword(password, user.password)) {
     throw new HttpError(401, 'Credenciales inválidas');
   }
-  return signToken({ id: user.id, email: user.email, role: user.role });
+
+  return {
+    id: user.id,
+    email: user.email,
+    role: user.role
+  };
 };

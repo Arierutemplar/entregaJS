@@ -1,16 +1,17 @@
 # Plataforma de Eventos e Inscripciones
 
-API REST para una **Plataforma de Eventos e Inscripciones**, con registro seguro, autenticación JWT mediante cookie HttpOnly y arquitectura por capas.
+API REST para una **Plataforma de Eventos e Inscripciones**, con registro seguro, autenticación JWT mediante cookie HttpOnly y estrategias centralizadas de Passport.js. El contrato externo de las rutas de sesión es el mismo que en la pre-entrega 3; lo que cambia es la organización interna.
 
 ## Temática
 
-Gestión de eventos e inscripciones. En esta etapa se implementan registro y sesiones de usuarios; la persistencia de eventos y las inscripciones están en preparación.
+Gestión de eventos e inscripciones. En esta etapa el foco es centralizar registro, login y usuario actual con Passport; la persistencia de eventos y las inscripciones siguen en preparación.
 
 ## Tecnologías
 
 - Node.js
 - Express
 - MongoDB / Mongoose
+- Passport.js + passport-local
 - bcrypt
 - jsonwebtoken
 - cookie-parser
@@ -79,7 +80,8 @@ backend1/
 │   ├── server.js              # levanta el servidor
 │   ├── config/
 │   │   ├── database.js        # conexión MongoDB y configuración DNS compartidas
-│   │   └── env.config.js      # carga y validación del entorno del servidor
+│   │   ├── env.config.js      # carga y validación del entorno del servidor
+│   │   └── passport.config.js # estrategias register, login y current
 │   ├── routes/
 │   │   ├── events.router.js
 │   │   ├── health.router.js
@@ -91,7 +93,7 @@ backend1/
 │   │   ├── User.js
 │   │   └── Event.js
 │   ├── middlewares/
-│   │   ├── auth.middleware.js
+│   │   ├── auth.middleware.js # authorize por roles
 │   │   └── error.middleware.js
 │   └── utils/
 │       ├── hash.js
@@ -105,9 +107,23 @@ backend1/
 
 Flujo de capas:
 
-`routes → controllers → services → repositories → models`
+`routes → passport.authenticate(...) → controllers → services → repositories → models`
 
-Las rutas solo enlazan middlewares y controladores. Los servicios validan y normalizan el email del registro y del login y consultan usuarios a través del repository, que concentra el acceso a Mongoose sin una capa DAO redundante. Las respuestas conservan el mapeo explícito de campos públicos; la contraseña solo se consulta para verificar el login. bcrypt se encapsula en `src/utils/hash.js` y la firma y verificación de JWT en `src/utils/jwt.js`. `src/middlewares/auth.middleware.js` autentica la cookie y autoriza por roles, mientras los controladores gestionan las respuestas y los flags de cookie. `app.js` configura Express sin lógica de autenticación; `server.js` carga el entorno, conecta MongoDB y comienza a escuchar.
+## Estrategias de Passport
+
+`src/config/passport.config.js` concentra las estrategias. `app.js` solo llama a `passport.initialize()`; no define lógica de autenticación.
+
+| Estrategia | Uso | Responsabilidad |
+| ---------- | --- | --------------- |
+| `register` | `POST /api/sessions/register` | Valida campos, normaliza email, hashea con bcrypt, controla unicidad y deja rol `user` |
+| `login` | `POST /api/sessions/login` | Valida credenciales con bcrypt y deja `{ id, email, role }` en `req.user` (sin JWT) |
+| `current` | `GET /api/sessions/current` y rutas protegidas | Lee la cookie `currentUser`, verifica el JWT y asigna `req.user` |
+
+El **controller** de login es quien firma el JWT y setea la cookie HttpOnly `currentUser`. Las estrategias no emiten tokens. `POST /api/sessions/logout` limpia la cookie y **no** pasa por Passport.
+
+El archivo está preparado para sumar providers externos (Google, GitHub, etc.) registrando nuevas estrategias en `passport.config.js` **sin tocar `app.js`**.
+
+Las rutas delegan en `passport.authenticate` mediante el helper `authenticate('register' | 'login' | 'current')`. Los servicios mantienen la validación/persistencia; el repository concentra el acceso a Mongoose. bcrypt vive en `src/utils/hash.js`, JWT en `src/utils/jwt.js` y la autorización por roles en `src/middlewares/auth.middleware.js`.
 
 ## Rutas disponibles
 
@@ -159,7 +175,7 @@ Content-Type: application/json
 }
 ```
 
-Los cuatro campos son obligatorios y deben ser cadenas no vacías. El email debe tener formato válido y se guarda sin espacios exteriores y en minúsculas. La contraseña debe tener al menos 8 caracteres y no superar 72 bytes UTF-8 (límite de bcrypt). El rol enviado en el body se ignora: los registros públicos siempre reciben `user`.
+La estrategia `register` de Passport aplica estas reglas: los cuatro campos son obligatorios y deben ser cadenas no vacías; el email debe tener formato válido y se guarda sin espacios exteriores y en minúsculas; la contraseña debe tener al menos 8 caracteres y no superar 72 bytes UTF-8 (límite de bcrypt). El rol enviado en el body se ignora: los registros públicos siempre reciben `user`.
 
 Ejemplo de prueba con curl:
 
@@ -201,13 +217,13 @@ Respuesta `200`:
 { "status": "success", "message": "Login correcto" }
 ```
 
-Email y contraseña deben ser cadenas no vacías, el email debe tener formato válido y la contraseña no debe superar 72 bytes UTF-8. Los datos ausentes o inválidos producen `400`. Se normaliza el email y se compara la contraseña con bcrypt. Un usuario inexistente o una contraseña incorrecta producen exactamente la misma respuesta `401`:
+La estrategia `login` de Passport valida email/password (cadenas no vacías, email con formato válido, contraseña ≤ 72 bytes UTF-8). Datos ausentes o inválidos → `400`. Credenciales incorrectas (usuario inexistente o password errónea) → el mismo `401`:
 
 ```json
 { "status": "error", "message": "Credenciales inválidas" }
 ```
 
-El JWT se firma con HS256 usando `JWT_SECRET`, con expiración `JWT_EXPIRES_IN` (por defecto `1h`). Sus únicos datos de usuario son `id`, `email` y `role`, más los claims temporales `iat` y `exp`; nunca contiene `password`. Se entrega exclusivamente en la cookie `currentUser`: `HttpOnly`, `SameSite=Lax`, ruta `/`, `maxAge: 3600000` (una hora) y `Secure` cuando `NODE_ENV=production`. En producción se necesita HTTPS. La duración de la cookie sigue siendo una hora aunque se configure otra expiración del JWT.
+Tras el éxito de la estrategia, el **controller** firma el JWT (HS256, `JWT_SECRET`, expiración `JWT_EXPIRES_IN` por defecto `1h`) con payload `{ id, email, role }` — nunca `password` — y lo guarda en la cookie `currentUser`: `HttpOnly`, `SameSite=Lax`, ruta `/`, `maxAge: 3600000` y `Secure` solo si `NODE_ENV=production`.
 
 ### Sesión actual
 
@@ -229,7 +245,7 @@ Respuesta `200`:
 }
 ```
 
-El middleware de autenticación verifica firma, algoritmo, expiración y datos del token y asigna el usuario a `req.user`. Sin cookie o con token inválido, manipulado o expirado responde `401`:
+La estrategia `current` lee la cookie, verifica firma/algoritmo/expiración/payload y deja `{ id, email, role }` en `req.user`. Sin cookie o con token inválido, manipulado o expirado responde `401`:
 
 ```json
 { "status": "error", "message": "No autenticado" }
@@ -242,7 +258,7 @@ POST /api/sessions/logout
 Cookie: currentUser=<JWT-obtenido-en-login>
 ```
 
-No requiere body ni una sesión válida. Elimina `currentUser` con los mismos flags de ruta, HttpOnly, SameSite y Secure del login. Respuesta `200`:
+No requiere body, sesión válida ni Passport. Elimina `currentUser` con los mismos flags del login. Respuesta `200`:
 
 ```json
 { "status": "success", "message": "Sesión cerrada" }
@@ -252,7 +268,7 @@ El logout elimina la cookie del cliente; no revoca copias del JWT, que siguen si
 
 ### Autorización por roles
 
-`GET /api/sessions/admin` es una ruta administrativa de ejemplo, sin operaciones sobre datos. Usa `authenticate` seguido de `authorize('admin')`: sin cookie válida responde `401`; con rol `user` u `organizer`, `403` con `{ "status": "error", "message": "Acceso prohibido" }`; con rol `admin`, `200` con `{ "status": "success", "message": "Acceso administrativo autorizado" }`.
+`GET /api/sessions/admin` es una ruta de ejemplo. Usa la estrategia `current` y luego `authorize('admin')`: sin cookie válida → `401`; con rol `user` u `organizer` → `403` `{ "status": "error", "message": "Acceso prohibido" }`; con `admin` → `200` `{ "status": "success", "message": "Acceso administrativo autorizado" }`.
 
 `authorize(...allowedRoles)` admite varios roles y deniega el acceso si no se especifica ninguno. `/current` sigue disponible para cualquier usuario autenticado. El registro público no permite crear administradores: ese rol debe asignarse por un mecanismo confiable fuera del registro. Los permisos provienen del JWT y un cambio de rol en la base no actualiza tokens ya emitidos; requiere un nuevo login o esperar su expiración.
 
@@ -313,21 +329,21 @@ En Windows PowerShell, usar `curl.exe -i http://localhost:8080/api/no-existe` pa
 
 ## Evidencias
 
-Las capturas utilizan el puerto `8085`; el puerto del servidor depende de `PORT`.
+Capturas del flujo de sesiones (Passport + JWT/cookie). El puerto en las imágenes puede ser `8085`; el del servidor depende de `PORT`. Usan credenciales de demostración (`Secreta123`), no secretos de producción ni valores de `.env`.
 
-### Login correcto (`200`)
+### Login correcto (`200` + cookie HttpOnly)
 
 ![Login correcto en Postman](./docs/evidencias/login-cookie-200.png)
 
-### Sesión autenticada (`200`)
+### Sesión autenticada (`GET /current` → `200`)
 
 ![Sesión actual con autenticación válida](./docs/evidencias/current-200-authenticated.png)
 
-### Sesión sin autenticación (`401`)
+### Sesión sin autenticación (`GET /current` → `401`)
 
 ![Sesión actual sin cookie válida](./docs/evidencias/current-401-unauthenticated.png)
 
-### Flujo de sesiones con curl
+### Flujo con curl (login → current → logout → current `401`)
 
 ![Login y consulta de sesión con curl](./docs/evidencias/curl-sessions-flow.png)
 

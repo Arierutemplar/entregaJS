@@ -7,7 +7,9 @@ credentials.json
 credentials*.json
 *.log
 npm-debug.log*
+yarn-error.log*
 .DS_Store
+Thumbs.db
 coverage/
 project_summary.txt
 .postman/
@@ -18,3 +20,6 @@ cookies*.txt
 *.bak
 *.swp
 *~
+*.local
+.env.local
+.env.*.local

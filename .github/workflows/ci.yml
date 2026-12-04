@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - pre-entrega-3-jwt-cookies
+      - pre-entrega-4-passport
   pull_request:
     branches:
       - pre-entrega-3-jwt-cookies
+      - pre-entrega-4-passport
 
 jobs:
   test:
