@@ -16,10 +16,9 @@ export const signToken = ({ id, email, role }) => jwt.sign(
 );
 
 export const verifyToken = token => {
-  const secret = getSecret();
   let payload;
   try {
-    payload = jwt.verify(token, secret, { algorithms: ['HS256'] });
+    payload = jwt.verify(token, getSecret(), { algorithms: ['HS256'] });
   } catch (error) {
     if (error instanceof jwt.JsonWebTokenError || error instanceof jwt.TokenExpiredError ||
         error instanceof jwt.NotBeforeError) {

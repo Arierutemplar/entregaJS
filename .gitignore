@@ -13,7 +13,7 @@ Thumbs.db
 coverage/
 project_summary.txt
 .postman/
-postman/globals/workspace.globals.yaml
+postman/
 cookies*.txt
 *.cookies
 *.tmp

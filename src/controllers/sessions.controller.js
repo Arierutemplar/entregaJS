@@ -1,3 +1,4 @@
+import { authenticateUser, registerUser } from '../services/sessions.service.js';
 import { signToken } from '../utils/jwt.js';
 
 const cookieOptions = () => ({
@@ -7,14 +8,19 @@ const cookieOptions = () => ({
   path: '/'
 });
 
-export const register = (req, res) => {
-  res.status(201).json({ status: 'success', payload: req.user });
+export const register = async (req, res, next) => {
+  try {
+    const user = await registerUser(req.body);
+    res.status(201).json({ status: 'success', payload: user });
+  } catch (error) {
+    next(error);
+  }
 };
 
-export const login = (req, res, next) => {
+export const login = async (req, res, next) => {
   try {
-    const { id, email, role } = req.user;
-    const token = signToken({ id, email, role });
+    const user = await authenticateUser(req.body);
+    const token = signToken({ id: user.id, email: user.email, role: user.role });
     res.cookie('currentUser', token, { ...cookieOptions(), maxAge: 3600000 });
     res.status(200).json({ status: 'success', message: 'Login correcto' });
   } catch (error) {
